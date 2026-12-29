@@ -80,3 +80,13 @@ internal fun checkedAnswer(type: String, raw: String): String {
         else -> value
     }
 }
+
+/** 只在圆形悬浮球里展示短答案。长内容保留可选取的完整浮窗。 */
+internal fun fitsBubble(answer: String): Boolean =
+    answer.isNotBlank() && answer.length <= 3 && answer.none { it.isWhitespace() }
+
+internal fun preferredPanelY(top: Int, bottom: Int, height: Int, y: Int, start: Int, end: Int): Int {
+    val bounded = y.coerceIn(top, bottom)
+    if (bounded >= end || bounded + height <= start) return bounded
+    return if (start - top > bottom + height - end) top else bottom
+}

@@ -1,9 +1,19 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="brand">#4F46E5</color>
-    <color name="brandDark">#4338CA</color>
-    <color name="brandContainer">#E0E7FF</color>
-    <color name="bg">#F5F6FA</color>
+    <color name="bg">#F4F6FB</color>
+    <color name="ink">#161933</color>
+    <color name="muted">#60677E</color>
+    <color name="paper">#FFFFFF</color>
+    <color name="accent">#5346DA</color>
+    <color name="lilac">#EAE7FF</color>
+    <color name="jade">#007668</color>
+    <color name="sea">#D8F7EE</color>
+    <color name="errorInk">#D5463E</color>
+    <color name="lineColor">#E2E6F0</color>
+
+    <color name="brand">#5244E6</color>
+    <color name="brandDark">#3F37BA</color>
     <color name="white">#FFFFFF</color>
-    <color name="ic_launcher_background">#4F46E5</color>
+    <color name="brandContainer">@color/lilac</color>
+    <color name="ic_launcher_background">@color/brand</color>
+    <bool name="lightBars">true</bool>
 </resources>

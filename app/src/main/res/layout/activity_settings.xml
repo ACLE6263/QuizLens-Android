@@ -1,177 +1,235 @@
-<?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<?xml version="1.0" ?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true"
     android:fitsSystemWindows="true">
-
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="16dp">
-
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="设置"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="AI 接口与识别偏好只保存在本机。"
-            android:textSize="13sp"
-            android:textColor="#FF666F8A" />
-
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+            <ImageView
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:id="@+id/back"
+                android:src="@drawable/ql_back"
+                android:padding="11dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/back"
+                app:tint="@color/ink"/>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/settings"
+                android:textSize="23sp"
+                android:textColor="@color/ink"
+                android:textStyle="bold"/>
+        </LinearLayout>
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            app:cardCornerRadius="14dp"
+            app:cardBackgroundColor="@color/paper"
+            app:strokeWidth="0dp"
+            app:cardElevation="0dp"
+            app:cardCornerRadius="20dp"
             app:contentPadding="16dp">
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
-
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="AI 配置（DeepSeek）"
+                    android:text="@string/connection"
                     android:textSize="16sp"
-                    android:textStyle="bold" />
-
+                    android:textStyle="bold"/>
                 <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:hint="API Key（sk- 开头）"
+                    android:hint="@string/key"
                     app:endIconMode="password_toggle">
-
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/etApiKey"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="textPassword"
-                        android:maxLines="1" />
+                        android:maxLines="1"/>
                 </com.google.android.material.textfield.TextInputLayout>
-
                 <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:hint="接口地址 Base URL（默认官方，可填中转）">
-
+                    android:hint="@string/endpoint">
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/etBaseUrl"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="textUri"
-                        android:maxLines="1" />
+                        android:maxLines="1"/>
                 </com.google.android.material.textfield.TextInputLayout>
-
                 <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:hint="模型名（默认 deepseek-chat，支持 v4 系列思考型模型）">
-
+                    android:hint="@string/model">
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/etModel"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="text"
-                        android:maxLines="1" />
+                        android:maxLines="1"/>
                 </com.google.android.material.textfield.TextInputLayout>
-
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:orientation="horizontal">
-
                     <Button
                         android:id="@+id/btnSaveApi"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="保存配置"
-                        android:layout_marginEnd="8dp" />
-
+                        android:text="@string/save"
+                        android:layout_marginEnd="8dp"/>
                     <Button
-                        android:id="@+id/btnTestApi"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:id="@+id/btnTestApi" style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="测试连接" />
+                        android:text="@string/test"/>
                 </LinearLayout>
-
                 <TextView
                     android:id="@+id/tvTestResult"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:textSize="13sp"
-                    android:visibility="gone" />
-
+                    android:visibility="gone"/>
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Key 只保存在本机应用私有目录，仅用于请求你配置的接口地址。"
+                    android:text="@string/key_note"
                     android:textSize="11sp"
-                    android:textColor="#FF666F8A" />
+                    android:textColor="@color/muted"/>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:layout_marginBottom="24dp"
-            app:cardCornerRadius="14dp"
+            app:cardBackgroundColor="@color/paper"
+            app:strokeWidth="0dp"
+            app:cardElevation="0dp"
+            app:cardCornerRadius="20dp"
             app:contentPadding="16dp">
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
-
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="使用偏好"
+                    android:text="@string/preferences"
                     android:textSize="16sp"
-                    android:textStyle="bold" />
-
+                    android:textStyle="bold"/>
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/swAnalysis"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:text="结果默认展开解析（否则只显示答案）" />
-
+                    android:text="@string/expand"/>
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/swVision"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="截图直发视觉模型（跳过文字识别）" />
-
+                    android:text="@string/vision"/>
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="悬浮球单题识别受此开关影响；上传长截图始终由模型直接看图作答。"
+                    android:text="@string/vision_note"
                     android:textSize="11sp"
-                    android:textColor="#FF666F8A" />
+                    android:textColor="@color/muted"/>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/ql_paper"
+            android:layout_marginTop="14dp"
+            android:padding="16dp">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/answer_settings"
+                android:textSize="17sp"
+                android:textColor="@color/ink"
+                android:textStyle="bold"/>
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:id="@+id/compact"
+                android:minHeight="50dp"
+                android:text="@string/compact"
+                android:textColor="@color/ink"
+                android:textSize="15sp"/>
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:id="@+id/snap"
+                android:minHeight="50dp"
+                android:text="@string/snap"
+                android:textColor="@color/ink"
+                android:textSize="15sp"/>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:id="@+id/opacityLabel"
+                android:text="@string/opacity"
+                android:textSize="14sp"
+                android:textColor="@color/ink"
+                android:layout_marginTop="12dp"/>
+            <SeekBar
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:id="@+id/opacity"
+                android:max="35"/>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:id="@+id/fontLabel"
+                android:text="@string/font"
+                android:textSize="14sp"
+                android:textColor="@color/ink"
+                android:layout_marginTop="12dp"/>
+            <SeekBar
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:id="@+id/font"
+                android:max="14"/>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:id="@+id/themeMode"
+                android:text="@string/appearance"
+                android:textSize="15sp"
+                android:textColor="@color/accent"
+                android:gravity="center"
+                android:minHeight="48dp"
+                android:background="@drawable/ql_soft"
+                android:layout_marginTop="8dp"/>
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

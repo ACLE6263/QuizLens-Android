@@ -1,24 +1,6 @@
-<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- 扫描取景框四角 + 中心圆点：契合「框选识别」 -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M30,46 L30,34 A4,4 0 0 1 34,30 L46,30 L46,36 L36,36 L36,46 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M62,30 L74,30 A4,4 0 0 1 78,34 L78,46 L72,46 L72,36 L62,36 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M78,62 L78,74 A4,4 0 0 1 74,78 L62,78 L62,72 L72,72 L72,62 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M46,78 L34,78 A4,4 0 0 1 30,74 L30,62 L36,62 L36,72 L46,72 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,44 A10,10 0 1 0 54,64 10,10 0 0 0 54,44 Z M54,50 A4,4 0 1 1 54,58 4,4 0 0 1 54,50 Z"
-        android:fillType="evenOdd" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="54" android:viewportHeight="54">
+    <group android:translateX="11.0" android:translateY="11.0">
+        <path android:pathData="M15,5A10,10 0,1 0,15.01 5 M22,22L27,27" android:strokeColor="#FFFFFF" android:strokeWidth="3.7" android:strokeLineCap="round"/>
+        <path android:pathData="M10.5,15L14,18.5L20,12" android:strokeColor="#83FFE1" android:strokeWidth="3.2" android:strokeLineJoin="round" android:strokeLineCap="round"/>
+    </group>
 </vector>

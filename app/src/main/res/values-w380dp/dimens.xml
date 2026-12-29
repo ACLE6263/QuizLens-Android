@@ -1,0 +1,4 @@
+<resources>
+    <dimen name="art_width">148dp</dimen>
+    <dimen name="art_inset">106dp</dimen>
+</resources>

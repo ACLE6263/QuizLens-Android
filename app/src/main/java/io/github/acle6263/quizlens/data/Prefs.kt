@@ -73,4 +73,13 @@ object Prefs {
     fun setPanelPos(c: Context, x: Int, y: Int) {
         sp(c).edit().putString("panel_pos", "$x,$y").apply()
     }
+
+    fun compact(c: Context) = sp(c).getBoolean("compact", true)
+    fun snap(c: Context) = sp(c).getBoolean("snap", true)
+    fun opacity(c: Context) = sp(c).getInt("opacity", 95)
+    fun font(c: Context) = sp(c).getInt("font", 22)
+    fun theme(c: Context) = sp(c).getInt("theme", -1)
+    fun guide(c: Context) = !sp(c).getBoolean("guide", false)
+    fun set(c: Context, name: String, value: Boolean) = sp(c).edit().putBoolean(name, value).apply()
+    fun set(c: Context, name: String, value: Int) = sp(c).edit().putInt(name, value).apply()
 }

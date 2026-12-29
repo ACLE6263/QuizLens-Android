@@ -13,6 +13,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import kotlin.math.abs
+import io.github.acle6263.quizlens.R
+import io.github.acle6263.quizlens.data.Prefs
 
 /**
  * 悬浮气泡：可拖动；点按复用最近区域，长按进入框选。
@@ -20,6 +22,7 @@ import kotlin.math.abs
 class BubbleView(
     context: Context,
     private val onTap: () -> Unit,
+    private val onDoubleTap: () -> Unit,
     private val onLongPress: () -> Unit,
     private val onMoved: (Int, Int) -> Unit
 ) : View(context) {
@@ -27,9 +30,35 @@ class BubbleView(
     private val dp = { v: Float -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics) }
     private val size = dp(56f).toInt()
 
+    var hasDetail = false
+    private var pendingTap = false
+    private var secondTap = false
+    private val single = Runnable {
+        pendingTap = false
+        if (attached) onTap()
+    }
+    private val logo = context.getDrawable(R.drawable.ql_mark)?.mutate()
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = dp(3f)
+        color = 0xFF83FFE1.toInt()
+    }
+    private var opacity = 242
+    private var answerSize = 22
     var label = "题"
         set(value) {
             field = value
+            opacity = Prefs.opacity(context) * 255 / 100
+            answerSize = Prefs.font(context)
+            contentDescription = when (value) {
+                "题" -> "点按识别，长按框选"
+                "…" -> "识别中，点按取消"
+                "!" -> "识别失败"
+                "停" -> "停止自动识别"
+                "扫" -> "开始自动识别"
+                else -> "答案 $value，双击查看详情"
+            }
             invalidate()
         }
 
@@ -69,6 +98,8 @@ class BubbleView(
         this.screenW = screenW
         this.screenH = screenH
         if (attached) return
+        opacity = Prefs.opacity(context) * 255 / 100
+        if (contentDescription == null) contentDescription = "点按识别，长按框选"
         if (params == null) {
             params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -84,7 +115,7 @@ class BubbleView(
         posX = savedX?.coerceIn(0, (screenW - size).coerceAtLeast(0))
             ?: ((screenW - size - dp(10f)).toInt())
         posY = savedY?.coerceIn(0, (screenH - size).coerceAtLeast(0))
-            ?: ((screenH * 0.38f).toInt())
+            ?: ((screenH * 0.28f).toInt())
         params?.x = posX
         params?.y = posY
         // addView 可能因权限运行中被回收抛 BadTokenException，失败时不能标记为已挂载，
@@ -104,6 +135,9 @@ class BubbleView(
     }
 
     fun detach() {
+        removeCallbacks(single)
+        longRunnable?.let { removeCallbacks(it) }
+        pendingTap = false
         runCatching { if (attached) wm?.removeView(this) }
         attached = false
     }
@@ -113,16 +147,59 @@ class BubbleView(
     }
 
     override fun onDraw(canvas: Canvas) {
+        bg.setColor(when (label) {
+            "!" -> 0xFFBB5017.toInt()
+            "停", "扫" -> 0xFF006D62.toInt()
+            "题", "…" -> 0xFF5142DA.toInt()
+            else -> 0xFF172144.toInt()
+        })
+        bg.alpha = opacity
         bg.setBounds(0, 0, width, height)
         bg.draw(canvas)
-        val y = height / 2f - (textPaint.ascent() + textPaint.descent()) / 2
-        canvas.drawText(label, width / 2f, y, textPaint)
+        if (label == "题" || label == "…") {
+            val pad = dp(10f).toInt()
+            logo?.setBounds(pad, pad, width - pad, height - pad)
+            logo?.draw(canvas)
+        } else {
+            textPaint.color = if (hasDetail) 0xFF91FFE2.toInt() else Color.WHITE
+            textPaint.textSize = dp(answerSize.toFloat())
+            val maxWidth = width - dp(9f)
+            val measured = textPaint.measureText(label)
+            if (measured > maxWidth) textPaint.textSize *= maxWidth / measured
+            val y = height / 2f - (textPaint.ascent() + textPaint.descent()) / 2
+            canvas.drawText(label, width / 2f, y, textPaint)
+        }
+        if (label == "…" || label == "停") {
+            val busy = label == "…"
+            val time = android.os.SystemClock.uptimeMillis()
+            val animate = android.animation.ValueAnimator.areAnimatorsEnabled()
+            ring.alpha = if (busy || !animate) 255 else 150 + (90 * kotlin.math.sin(time / 400.0)).toInt()
+            val d = dp(2f)
+            canvas.drawArc(d, d, width-d, height-d, (time % 900) * 0.4f, if (busy) 115f else 360f, false, ring)
+            if (animate) postInvalidateDelayed(if (busy) 34L else 100L)
+        }
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        if (secondTap && hasDetail) {
+            secondTap = false
+            performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+            onDoubleTap()
+        } else if (hasDetail) {
+            pendingTap = true
+            postDelayed(single, android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
+        } else onTap()
+        return true
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                secondTap = pendingTap
+                removeCallbacks(single)
+                pendingTap = false
                 downX = event.rawX
                 downY = event.rawY
                 moved = false
@@ -157,10 +234,15 @@ class BubbleView(
             MotionEvent.ACTION_UP -> {
                 longRunnable?.let { removeCallbacks(it) }
                 if (moved) {
+                    if (Prefs.snap(context)) {
+                        val gap = dp(6f).toInt()
+                        posX = if (posX + size / 2 < screenW / 2) gap else (screenW - size - gap).coerceAtLeast(0)
+                        params?.x = posX
+                        runCatching { wm?.updateViewLayout(this, params) }
+                    }
                     onMoved(posX, posY)
                 } else if (!longFired) {
                     performClick()
-                    onTap()
                 }
                 return true
             }

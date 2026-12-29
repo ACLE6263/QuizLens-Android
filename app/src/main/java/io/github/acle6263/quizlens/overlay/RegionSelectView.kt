@@ -44,11 +44,11 @@ class RegionSelectView(
 
     private val dimPaint = Paint().apply { color = 0x8C000000.toInt() }
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF22D3EE.toInt()
+        color = 0xFF83FFE1.toInt()
         strokeWidth = dp(2f)
         style = Paint.Style.STROKE
     }
-    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF22D3EE.toInt() }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF83FFE1.toInt() }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = dp(12f)
@@ -333,7 +333,7 @@ class RegionSelectView(
         setPadding(dp(6f).toInt(), dp(12f).toInt(), dp(6f).toInt(), dp(12f).toInt())
         background = GradientDrawable().apply {
             cornerRadius = dp(22f)
-            setColor(0xFF4F46E5.toInt())
+            setColor(0xFF5142DA.toInt())
         }
         setOnClickListener { onClick() }
     }
@@ -350,7 +350,7 @@ class RegionSelectView(
                 setPadding(dp(12f).toInt(), dp(7f).toInt(), dp(12f).toInt(), dp(7f).toInt())
                 background = GradientDrawable().apply {
                     cornerRadius = dp(16f)
-                    setColor(if (active) 0xFF22D3EE.toInt() else 0x33FFFFFF.toInt())
+                    setColor(if (active) 0xFF83FFE1.toInt() else 0x33FFFFFF.toInt())
                 }
                 setOnClickListener {
                     currentPresetId = p.id

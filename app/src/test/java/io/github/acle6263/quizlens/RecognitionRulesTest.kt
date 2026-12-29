@@ -50,4 +50,16 @@ class RecognitionRulesTest {
     @Test fun preserveBlank() {
         assertEquals("3.14", checkedAnswer("blank","3.14"))
     }
+    @Test fun bubbleUsesShortAnswersOnly() {
+        assertTrue(fitsBubble("ACD"))
+        assertTrue(fitsBubble("正确"))
+        assertFalse(fitsBubble(""))
+        assertFalse(fitsBubble("ABCD"))
+        assertFalse(fitsBubble("A\nB"))
+    }
+    @Test fun panelAvoidsTheSelectedRegion() {
+        assertEquals(700, preferredPanelY(40, 700, 180, 100, 60, 600))
+        assertEquals(40, preferredPanelY(40, 700, 180, 600, 500, 800))
+        assertEquals(100, preferredPanelY(40, 700, 180, 100, 400, 800))
+    }
 }

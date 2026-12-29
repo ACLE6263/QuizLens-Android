@@ -1,27 +1,19 @@
 package io.github.acle6263.quizlens
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Rect
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.acle6263.quizlens.ai.AnswerException
@@ -34,6 +26,10 @@ import io.github.acle6263.quizlens.databinding.ActivityMainBinding
 import io.github.acle6263.quizlens.databinding.ItemPresetBinding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.async
@@ -44,6 +40,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
+
+    // 切换主题或旋转时保留当前答案，不写入磁盘。
+    class Sheet : androidx.lifecycle.ViewModel() {
+        var rows = emptyList<QAResult>()
+        var anchors = emptyList<Anchor>()
+        var uri: Uri? = null
+    }
+    private val sheet by lazy { androidx.lifecycle.ViewModelProvider(this)[Sheet::class.java] }
 
     private lateinit var binding: ActivityMainBinding
     private val provider by lazy { DeepSeekProvider(this) }
@@ -64,19 +68,39 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        if (sheet.rows.isNotEmpty()) {
+            binding.results.isVisible = true
+            binding.longProgress.isVisible = false
+            val restored = sheet.rows.map { if (it.typeLabel == "等待") it.copy(typeLabel = "已取消") else it }
+            renderResults(restored)
+            binding.longProgressText.text = resultSummary(restored)
+        }
+        binding.btnStartToggle.isFocusable = true
         binding.btnSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
-        binding.btnPermOverlay.setOnClickListener {
-            startActivity(
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-            )
+        binding.guide.isVisible = Prefs.guide(this)
+        binding.dismiss.setOnClickListener {
+            Prefs.set(this, "guide", true)
+            binding.guide.isVisible = false
+        }
+        binding.clear.setOnClickListener {
+            resetResults()
+            binding.results.isVisible = false
+        }
+        binding.helpHeader.setOnClickListener {
+            MaterialAlertDialogBuilder(this).setTitle("使用指南")
+                .setMessage(R.string.help_text).setPositiveButton("知道了", null).show()
         }
         binding.btnStartToggle.setOnClickListener {
-            if (ServiceState.running) AiAnswerService.stop(this) else startServiceFlow()
+            when {
+                ServiceState.running -> AiAnswerService.stop(this)
+                Prefs.getApiKey(this).isBlank() -> binding.btnSettings.performClick()
+                !Settings.canDrawOverlays(this) -> requestOverlay()
+                else -> startServiceFlow()
+            }
             binding.root.postDelayed({ refreshStatus() }, 400)
         }
-
         refreshModeToggle()
         binding.btnPickLong.setOnClickListener {
             if (batch?.isActive == true) {
@@ -84,14 +108,11 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             if (Prefs.getApiKey(this).isBlank()) {
-                toast("请先在设置中填写 API Key")
+                binding.btnSettings.performClick()
                 return@setOnClickListener
             }
-            pickLong.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
+            pickLong.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
-
         binding.tvModeToggle.setOnClickListener {
             val precise = !Prefs.getPreciseMode(this)
             Prefs.setPreciseMode(this, precise)
@@ -103,19 +124,12 @@ class MainActivity : AppCompatActivity() {
             ).show()
         }
 
-        // 使用说明默认折叠
-        binding.helpHeader.setOnClickListener {
-            val show = binding.tvHelp.visibility == View.GONE
-            binding.tvHelp.visibility = if (show) View.VISIBLE else View.GONE
-            binding.helpHeader.text = if (show) "④ 使用说明 ▾" else "④ 使用说明 ▸"
-        }
-
         // 先告知整屏上传范围，再由用户在题目页点球启动。
         binding.btnScanFast.setOnClickListener {
             when {
                 ServiceState.scanUi.value !is ServiceState.ScanUi.Idle -> AiAnswerService.toggleScan(this)
-                !Settings.canDrawOverlays(this) -> binding.btnPermOverlay.performClick()
-                Prefs.getApiKey(this).isBlank() -> toast("请先在设置中填写 API Key")
+                !Settings.canDrawOverlays(this) -> requestOverlay()
+                Prefs.getApiKey(this).isBlank() -> binding.btnSettings.performClick()
                 else -> MaterialAlertDialogBuilder(this)
                     .setTitle("开启自动识别？")
                     .setMessage("切到题目页后，画面变化会触发整屏截图并发给你配置的视觉模型，可能产生费用。打开聊天或支付等页面前，请点悬浮球「停」关闭。")
@@ -125,31 +139,35 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             ServiceState.scanUi.collect { state ->
-                binding.btnScanFast.text = when (state) {
-                    is ServiceState.ScanUi.Idle -> "自动识别：关"
-                    else -> "自动识别：开"
-                }
-                binding.btnPickLong.isEnabled = state is ServiceState.ScanUi.Idle
+                val idle = state is ServiceState.ScanUi.Idle
+                binding.btnScanFastTitle.text = if (idle) "自动识别" else "停止识别"
+                binding.btnScanFastHint.text = if (idle) "翻页后更新答案" else "点击结束自动识别"
+                binding.btnPickLong.isEnabled = idle
+                binding.btnPickLong.alpha = if (idle) 1f else 0.5f
+                binding.clear.isVisible = idle && batch?.isActive != true
                 refreshStatus()
                 when (state) {
                     is ServiceState.ScanUi.Running -> {
-                        binding.longResultContainer.removeAllViews()
+                        resetResults()
                         showLongProgress(state.stage)
                         if (state.waiting) binding.longProgress.visibility = View.GONE
                     }
                     is ServiceState.ScanUi.Done -> {
+                        resetResults()
                         binding.longProgress.visibility = View.GONE
+                        binding.results.isVisible = true
                         binding.longProgressText.visibility = View.VISIBLE
                         binding.longProgressText.text = resultSummary(state.results)
                         renderResults(state.results)
                     }
                     is ServiceState.ScanUi.Failed -> {
                         binding.longProgress.visibility = View.GONE
+                        binding.results.isVisible = true
                         binding.longProgressText.text = "失败：${state.message}"
                     }
                     ServiceState.ScanUi.Idle -> if (batch?.isActive != true) {
                         binding.longProgress.visibility = View.GONE
-                        if (binding.longResultContainer.childCount == 0) binding.longProgressText.visibility = View.GONE
+                        if (binding.longResultContainer.childCount == 0) binding.results.isVisible = false
                     }
                 }
             }
@@ -167,39 +185,36 @@ class MainActivity : AppCompatActivity() {
         val running = ServiceState.running
         val ready = ServiceState.projectionReady
 
-        // 状态徽章：绿=运行中已授权，橙=等待授权，灰=未启动
-        val dot = when {
-            running && ready -> 0xFF16A34A.toInt()
-            running -> 0xFFF59E0B.toInt()
-            else -> 0xFF9CA3AF.toInt()
-        }
+        val key = Prefs.getApiKey(this).isNotBlank()
         binding.statusDot.background = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
-            setColor(dot)
-        }
-        binding.statusBadge.background = android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-            cornerRadius = 18f * resources.displayMetrics.density
-            setColor((0x1A shl 24) or (dot and 0x00FFFFFF))
+            setColor(if (running) 0xFF7AFBCE.toInt() else 0xFFD5D1FF.toInt())
         }
         binding.tvServiceStatus.text = when {
-            running && ready -> "运行中 · 屏幕捕获已授权"
-            running -> "运行中 · 等待屏幕捕获授权"
-            else -> "未启动"
+            running && ready -> "屏幕捕获中"
+            running -> "等待屏幕授权"
+            else -> "服务未启动"
         }
-        binding.tvServiceStatus.setTextColor(dot)
-        binding.permRow.visibility = if (overlayOk) View.GONE else View.VISIBLE
+        binding.serviceHint.text = when {
+            !key -> "先连接你的 AI 模型"
+            !overlayOk -> "需要显示悬浮窗权限"
+            else -> "点按识别，长按框选"
+        }
+        binding.btnStartToggle.apply {
+            text = when {
+                running -> "停止服务"
+                !key -> "配置模型"
+                !overlayOk -> "授权悬浮窗"
+                else -> "启动悬浮球"
+            }
+            val icon = getDrawable(if (running) R.drawable.ql_stop else R.drawable.ql_play)?.mutate()
+            icon?.setTint(getColor(R.color.brandDark))
+            setCompoundDrawablesRelativeWithIntrinsicBounds(icon, null, null, null)
+        }
+    }
 
-        // 单按钮：未启动=紫色启动，运行中=灰色停止
-        if (running) {
-            binding.btnStartToggle.text = "停止"
-            binding.btnStartToggle.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(0xFF6B7280.toInt())
-        } else {
-            binding.btnStartToggle.text = "启动答题服务"
-            binding.btnStartToggle.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(0xFF4F46E5.toInt())
-        }
+    private fun requestOverlay() {
+        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
     }
 
     private fun startServiceFlow() {
@@ -217,7 +232,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "提示：还没填 API Key，识别会失败，去「设置」里填好", Toast.LENGTH_LONG).show()
         }
         AiAnswerService.start(this)
-        Toast.makeText(this, "已启动：切到作业 App，点悬浮球「题」", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "已启动：切到作业 App，点悬浮球", Toast.LENGTH_SHORT).show()
     }
 
     // ---------------- 上传长截图：选数量 → N 路并发 ----------------
@@ -233,19 +248,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshModeToggle() {
         val precise = Prefs.getPreciseMode(this)
-        binding.tvModeToggle.text = if (precise) "🎯 精确识别" else "⚡ 快速识别"
-        binding.tvModeToggle.setTextColor(if (precise) 0xFF4F46E5.toInt() else 0xFFEA580C.toInt())
+        binding.tvModeToggle.text = if (precise) "长图 · 精确  ⇄" else "长图 · 快速  ⇄"
     }
 
     private fun runNumberedPipeline(uri: Uri, count: Int) {
         if (batch?.isActive == true || ServiceState.scanUi.value !is ServiceState.ScanUi.Idle) return
-        binding.longResultContainer.removeAllViews()
+        resetResults()
         val precise = count == 0 || Prefs.getPreciseMode(this)
         showLongProgress(if (precise) "读取图片，定位题目清单…" else "读取图片，准备作答…")
-        binding.btnPickLong.text = "取消识别"
-        binding.btnScanFast.isEnabled = false
-        binding.btnSettings.isEnabled = false
-        binding.tvModeToggle.isEnabled = false
+        setBusy(true)
+
         batch = lifecycleScope.launch {
             try {
                 val results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -265,6 +277,13 @@ class MainActivity : AppCompatActivity() {
                             if (index.isNotEmpty() && n != index.size) {
                                 throw AnswerException("选择了 $count 题，但定位到 " + index.size + " 题。请核对图片，或用快速识别手动指定题数")
                             }
+                            withContext(Dispatchers.Main) {
+                                retryUri = uri
+                                anchors = index
+                                renderResults(List(n) { i ->
+                                    QAResult(index.getOrNull(i)?.no.orEmpty().ifBlank { (i+1).toString() }, "等待", "", "", "")
+                                })
+                            }
                             answerNumbered(image, n, index)
                         }
                     } finally {
@@ -274,21 +293,21 @@ class MainActivity : AppCompatActivity() {
                 binding.longProgressText.text = resultSummary(results, count)
                 renderResults(results)
             } catch (e: CancellationException) {
+                current = current.map { if (it.typeLabel == "等待") it.copy(typeLabel = "已取消") else it }
+                renderResults(current)
                 binding.longProgressText.text = "已取消识别"
                 throw e
             } catch (e: Exception) {
                 binding.longProgressText.text = "失败：" + (e.message ?: "请换一张清晰图片")
             } finally {
                 binding.longProgress.visibility = View.GONE
-                binding.btnPickLong.text = "选择长截图（相册）"
-                binding.btnScanFast.isEnabled = true
-                binding.btnSettings.isEnabled = true
-                binding.tvModeToggle.isEnabled = true
+                setBusy(false)
+
             }
         }
     }
 
-    private data class Anchor(val no: String, val hint: String)
+    data class Anchor(val no: String, val hint: String)
 
     private suspend fun extractIndex(image: String): List<Anchor> {
         val raw = provider.completeEncoded(Prompt.EXTRACT_INDEX, image, "列出题目清单。", 2400)
@@ -303,37 +322,44 @@ class MainActivity : AppCompatActivity() {
 
     // awaitAll 保留输入顺序，无需多个协程并发写同一个 MutableMap。
     private suspend fun answerNumbered(image: String, count: Int, index: List<Anchor>): List<QAResult> = coroutineScope {
-        val done = java.util.concurrent.atomic.AtomicInteger()
         (1..count).map { x ->
             async {
                 slots.withPermit {
-                    val anchor = index.getOrNull(x - 1) ?: Anchor("", "")
-                    val label = anchor.no.ifBlank { x.toString() }
-                    val prompt = Prompt.answerNumbered(x, anchor.hint, anchor.no)
-                    try {
-                        var result: QAResult? = null
-                        for (attempt in 0..1) {
-                            val text = if (attempt == 0) "只答指定的一题。" else "请重新检查题号和题干，找不到就返回 notfound。"
-                            val o = parseObjectLoose(provider.completeEncoded(prompt, image, text, 4000, single = true))
-                            val no = o.optString("no").trim()
-                            val answer = checkedAnswer(o.optString("type"), o.optString("answer"))
-                            if (o.optBoolean("notfound") || answer.isBlank()) continue
-                            if (anchor.no.isNotBlank() && no.isNotBlank() && anchor.no != no) continue
-                            result = QAResult(label, typeLabel(o.optString("type")),
-                                o.optString("q").trim().ifBlank { anchor.hint }, answer, o.optString("analysis").trim())
-                            break
-                        }
-                        result ?: QAResult(label, "待核对", anchor.hint, "", "未能确认题号或答案，请核对原图")
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        QAResult(label, "待核对", anchor.hint, "", e.message ?: "作答失败")
-                    } finally {
-                        setLongProgress("已处理 " + done.incrementAndGet() + "/$count 题")
+                    val row = answerOne(image, x, index)
+                    withContext(Dispatchers.Main) {
+                        replaceResult(x - 1, row)
+                        val done = current.count { it.typeLabel != "等待" }
+                        binding.longProgressText.text = "已处理 $done / $count 题"
                     }
+                    row
                 }
             }
         }.awaitAll()
+    }
+
+    private suspend fun answerOne(image: String, x: Int, index: List<Anchor>): QAResult {
+        val anchor = index.getOrNull(x - 1) ?: Anchor("", "")
+        val label = anchor.no.ifBlank { x.toString() }
+        val prompt = Prompt.answerNumbered(x, anchor.hint, anchor.no)
+        return try {
+            var result: QAResult? = null
+            for (attempt in 0..1) {
+                val text = if (attempt == 0) "只答指定的一题。" else "请重新检查题号和题干，找不到就返回 notfound。"
+                val o = parseObjectLoose(provider.completeEncoded(prompt, image, text, 4000, single = true))
+                val no = o.optString("no").trim()
+                val answer = checkedAnswer(o.optString("type"), o.optString("answer"))
+                if (o.optBoolean("notfound") || answer.isBlank()) continue
+                if (anchor.no.isNotBlank() && no.isNotBlank() && anchor.no != no) continue
+                result = QAResult(label, typeLabel(o.optString("type")),
+                    o.optString("q").trim().ifBlank { anchor.hint }, answer, o.optString("analysis").trim())
+                break
+            }
+            result ?: QAResult(label, "待核对", anchor.hint, "", "未能确认题号或答案，请核对原图")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            QAResult(label, "待核对", anchor.hint, "", e.message ?: "作答失败")
+        }
     }
 
     /** 兼容模型在解析中漏转义引号的情况。 */
@@ -385,12 +411,12 @@ class MainActivity : AppCompatActivity() {
     /** 超长图：切片并行直答（每段作答本段所有完整题），按题号/题干去重合并 */
     private suspend fun answerSlices(dec: android.graphics.BitmapRegionDecoder): List<QAResult> {
         val slices = sliceRanges(dec.width, dec.height)
-        val done = java.util.concurrent.atomic.AtomicInteger()
+        val partial = MutableList<List<QAResult>?>(slices.size) { null }
         val raw = coroutineScope {
             slices.mapIndexed { i, range ->
                 async {
                     slots.withPermit {
-                        try {
+                        val part = try {
                             val bmp = synchronized(dec) {
                                 decodeRegionBmp(dec, 0, range.first, dec.width, range.last + 1)
                             }
@@ -410,9 +436,13 @@ class MainActivity : AppCompatActivity() {
                             throw e
                         } catch (e: Exception) {
                             listOf(QAResult("分段 " + (i + 1), "待核对", "", "", e.message ?: "分段识别失败"))
-                        } finally {
-                            setLongProgress("已处理 " + done.incrementAndGet() + "/" + slices.size + " 段")
                         }
+                        withContext(Dispatchers.Main) {
+                            partial[i] = part
+                            renderResults(mergeSlices(partial.map { it.orEmpty() }))
+                            binding.longProgressText.text = "已处理 " + partial.count { it != null } + " / " + slices.size + " 段"
+                        }
+                        part
                     }
                 }
             }.awaitAll()
@@ -535,6 +565,7 @@ class MainActivity : AppCompatActivity() {
     // ---------------- 结果列表渲染 ----------------
 
     private fun showLongProgress(text: String) {
+        binding.results.isVisible = true
         binding.longProgressText.visibility = View.VISIBLE
         binding.longProgress.visibility = View.VISIBLE
         binding.longProgressText.text = text
@@ -545,107 +576,70 @@ class MainActivity : AppCompatActivity() {
         binding.root.post { if (batch?.isActive == true) binding.longProgressText.text = text }
     }
 
+    private val board by lazy { AnswerBoard(binding.longResultContainer, ::retry) }
+    private var current: List<QAResult>
+        get() = sheet.rows
+        set(value) { sheet.rows = value }
+    private var anchors: List<Anchor>
+        get() = sheet.anchors
+        set(value) { sheet.anchors = value }
+    private var retryUri: Uri?
+        get() = sheet.uri
+        set(value) { sheet.uri = value }
+
+    private fun setBusy(busy: Boolean) {
+        binding.btnPickLongTitle.text = if (busy) "取消识别" else "长图识别"
+        binding.btnPickLongHint.text = if (busy) "保留已完成的答案" else "从相册批量答题"
+        binding.btnScanFast.isEnabled = !busy
+        binding.btnScanFast.alpha = if (busy) 0.5f else 1f
+        binding.btnSettings.isEnabled = !busy
+        binding.tvModeToggle.isEnabled = !busy
+        binding.clear.isVisible = !busy
+    }
+
+    private fun resetResults() {
+        current = emptyList()
+        anchors = emptyList()
+        retryUri = null
+        board.clear()
+    }
+
+    private fun replaceResult(i: Int, row: QAResult) {
+        current = current.toMutableList().apply { set(i, row) }
+        board.update(i, row)
+    }
+
     private fun renderResults(results: List<QAResult>) {
-        val container = binding.longResultContainer
-        container.removeAllViews()
-        val dp = { v: Float -> (v * resources.displayMetrics.density).toInt() }
-        val expandedDefault0 = Prefs.getAnalysisExpanded(this)
-        results.forEach { r ->
-            // 深色答案卡：与悬浮结果窗同款视觉
-            val card = com.google.android.material.card.MaterialCardView(this).apply {
-                radius = dp(14f).toFloat()
-                setCardBackgroundColor(0xFF161B26.toInt())
-                strokeWidth = dp(1f)
-                strokeColor = 0x40FFFFFF.toInt()
-                cardElevation = 0f
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(8f) }
-            }
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
-            }
-            // 题干摘要（小灰字）
-            val stem = TextView(this).apply {
-                text = listOf(r.no, r.stem).filter { it.isNotBlank() }.joinToString("  ")
-                textSize = 12f
-                setTextColor(0xFF9AA3B5.toInt())
-                visibility = if (r.stem.isBlank() && r.no.isBlank()) View.GONE else View.VISIBLE
-            }
-            // 题型徽章 + 答案大字
-            val answer = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(0, dp(8f), 0, 0)
-            }
-            answer.addView(
-                TextView(this).apply {
-                    text = r.typeLabel
-                    textSize = 11f
-                    setTextColor(0xFF0E7490.toInt())
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(9f).toFloat()
-                        setColor(0xFF22D3EE.toInt())
-                    }
-                    setPadding(dp(8f), 0, dp(8f), 0)
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(18f))
-            )
-            answer.addView(
-                TextView(this).apply {
-                    text = if (r.answer.isBlank()) "未获取到答案" else "答案：${r.answer}"
-                    textSize = 18f
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(if (r.answer.isBlank()) 0xFF9AA3B5.toInt() else 0xFFFFFFFF.toInt())
-                    setPadding(dp(8f), 0, 0, 0)
-                },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            )
-            // 解析（默认状态 = 用户上次的选择）
-            val expandedDefault = (expandedDefault0 || r.answer.isBlank()) && r.analysis.isNotBlank()
-            val analysis = TextView(this).apply {
-                text = "解析：${r.analysis}"
-                textSize = 13f
-                setTextColor(0xFFD8DCEC.toInt())
-                setPadding(0, dp(8f), 0, 0)
-                visibility = if (expandedDefault) View.VISIBLE else View.GONE
-            }
-            // 幽灵按钮：解析 / 复制答案
-            fun ghost(label: String, onClick: (TextView) -> Unit): TextView = TextView(this).apply {
-                text = label
-                textSize = 13f
-                setTextColor(0xFFE5E7EB.toInt())
-                gravity = android.view.Gravity.CENTER
-                setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(16f).toFloat()
-                    setStroke(dp(1f), 0x59FFFFFF.toInt())
-                    setColor(0x1FFFFFFF.toInt())
+        current = results
+        board.render(results, retryUri != null)
+    }
+
+    private fun retry(i: Int) {
+        val uri = retryUri ?: return
+        if (batch?.isActive == true || i !in current.indices) return
+        setBusy(true)
+        showLongProgress("正在重试第 " + current[i].no + " 题…")
+        batch = lifecycleScope.launch {
+            try {
+                val row = withContext(Dispatchers.IO) {
+                    val dec = openDecoder(uri)
+                    val image = try {
+                        val bmp = decodeRegionBmp(dec, 0, 0, dec.width, dec.height)
+                        try { provider.encodeImage(bmp, 4000) } finally { bmp.recycle() }
+                    } finally { dec.recycle() }
+                    answerOne(image, i + 1, anchors)
                 }
-                setOnClickListener { onClick(this) }
+                replaceResult(i, row)
+                binding.longProgressText.text = resultSummary(current)
+            } catch (e: CancellationException) {
+                binding.longProgressText.text = "已取消重试"
+                throw e
+            } catch (e: Exception) {
+                binding.longProgressText.text = "重试失败，请重新选图"
+            } finally {
+                binding.longProgress.isVisible = false
+                setBusy(false)
             }
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(10f), 0, 0)
-            }
-            row.addView(ghost(if (expandedDefault) "收起解析" else "解析") { btn ->
-                val show = analysis.visibility != View.VISIBLE
-                analysis.visibility = if (show) View.VISIBLE else View.GONE
-                Prefs.setAnalysisExpanded(this@MainActivity, show)
-                btn.text = if (show) "收起解析" else "解析"
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) })
-            if (r.answer.isNotBlank()) row.addView(ghost("复制答案") {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("answer", r.answer))
-                Toast.makeText(this@MainActivity, "已复制：${r.answer}", Toast.LENGTH_SHORT).show()
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            box.addView(stem)
-            box.addView(answer)
-            box.addView(analysis)
-            box.addView(row)
-            card.addView(box)
-            container.addView(card)
         }
     }
 

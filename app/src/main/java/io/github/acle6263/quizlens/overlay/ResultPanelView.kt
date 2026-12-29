@@ -22,6 +22,8 @@ import android.widget.TextView
 import android.widget.Toast
 import io.github.acle6263.quizlens.ai.AnswerResult
 import kotlin.math.abs
+import io.github.acle6263.quizlens.data.Prefs
+import io.github.acle6263.quizlens.preferredPanelY
 
 /**
  * 结果浮窗：加载态（分步提示）/ 答案态（只显答案，可展开解析与题目原文）/ 错误态。
@@ -48,7 +50,7 @@ class ResultPanelView(
     private var lastResult: AnswerResult? = null
 
     private val bgDrawable = GradientDrawable().apply {
-        setColor(0xF2161B26.toInt())
+        setColor(0xFF171C38.toInt())
         cornerRadius = dp(18f)
         setStroke(dp(1f).toInt(), 0x40FFFFFF.toInt())
     }
@@ -80,16 +82,16 @@ class ResultPanelView(
     // ---- content ----
     private val typeChip = TextView(context).apply {
         textSize = 12f
-        setTextColor(0xFF0E7490.toInt())
+        setTextColor(0xFF133D45.toInt())
         setPadding(dp(10f).toInt(), dp(3f).toInt(), dp(10f).toInt(), dp(3f).toInt())
         background = GradientDrawable().apply {
             cornerRadius = dp(12f)
-            setColor(0xFF22D3EE.toInt())
+            setColor(0xFF83FFE1.toInt())
         }
     }
     private val answerText = TextView(context).apply {
         setTextColor(Color.WHITE)
-        textSize = 23f
+        textSize = Prefs.font(context).toFloat()
         typeface = Typeface.DEFAULT_BOLD
         setPadding(0, dp(10f).toInt(), 0, dp(4f).toInt())
     }
@@ -118,8 +120,6 @@ class ResultPanelView(
     private val analysisText = TextView(context).apply {
         setTextColor(0xFFD8DCEC.toInt())
         textSize = 14f
-        maxLines = 12
-        ellipsize = TextUtils.TruncateAt.END
         visibility = View.GONE
     }
     private val btnAnalysis = ghostBtn("解析")
@@ -134,7 +134,7 @@ class ResultPanelView(
     }
 
     private val scanText = TextView(context).apply {
-        textSize = 17f
+        textSize = Prefs.font(context).coerceAtMost(23).toFloat()
         setTextColor(Color.WHITE)
         setLineSpacing(dp(4f), 1f)
     }
@@ -178,13 +178,13 @@ class ResultPanelView(
             addView(stepText)
             addView(ProgressBar(context).apply {
                 isIndeterminate = true
-                indeterminateTintList = ColorStateList.valueOf(0xFF22D3EE.toInt())
-                progressTintList = ColorStateList.valueOf(0xFF22D3EE.toInt())
+                indeterminateTintList = ColorStateList.valueOf(0xFF83FFE1.toInt())
+                progressTintList = ColorStateList.valueOf(0xFF83FFE1.toInt())
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(4f).toInt()
             })
             addView(TextView(context).apply {
-                text = "通常 2～6 秒 · 期间可切回题目"
+                text = "点按悬浮球可取消"
                 setTextColor(0x80FFFFFF.toInt())
                 textSize = 12f
                 gravity = Gravity.CENTER
@@ -232,7 +232,12 @@ class ResultPanelView(
 
         root.addView(scanBox)
         root.addView(loadingBox)
-        root.addView(contentBox)
+        root.addView(object : android.widget.ScrollView(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val limit = (resources.displayMetrics.heightPixels * 0.44f).toInt()
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST))
+            }
+        }.apply { addView(contentBox) })
         root.addView(errorBox)
         addView(root, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -324,6 +329,9 @@ class ResultPanelView(
 
     fun attach(wm: WindowManager, screenW: Int, screenH: Int) {
         this.wm = wm
+        bgDrawable.alpha = Prefs.opacity(context) * 255 / 100
+        answerText.textSize = Prefs.font(context).toFloat()
+        scanText.textSize = Prefs.font(context).coerceAtMost(23).toFloat()
         // 屏幕尺寸变化（旋转/折叠屏）后重建窗口参数：否则按旧方向算的宽度/坐标会把窗口顶出屏幕
         if (params != null && (this.screenW != screenW || this.screenH != screenH)) {
             if (attached) detach()
@@ -332,7 +340,7 @@ class ResultPanelView(
         this.screenW = screenW
         this.screenH = screenH
         if (params == null) {
-            winW = minOf((screenW * 0.88f).toInt(), dp(440f).toInt())
+            winW = minOf((screenW * 0.83f).toInt(), dp(332f).toInt())
             // 恢复用户上次拖到的位置；夹紧范围与拖动一致（60dp/80dp 边距），旋转后也不会被顶出屏幕
             val saved = loadPos()
             params = WindowManager.LayoutParams(
@@ -346,13 +354,38 @@ class ResultPanelView(
                 gravity = Gravity.TOP or Gravity.START
                 x = saved?.first?.coerceIn(0, (screenW - winW).coerceAtLeast(0))
                     ?: ((screenW - winW) / 2)
-                y = saved?.second?.coerceIn(0, (screenH - dp(80f)).toInt().coerceAtLeast(0))
+                y = saved?.second?.coerceIn(0, (screenH - height - dp(44f)).toInt().coerceAtLeast(0))
                     ?: dp(72f).toInt()
             }
         }
         if (!attached) {
             // addView 失败（如权限被回收）不能标记为已挂载，否则面板再也无法弹出
             attached = runCatching { wm.addView(this, params) }.isSuccess
+        }
+    }
+
+    private var avoid: FloatArray? = null
+
+    fun avoidRegion(rect: FloatArray?) {
+        avoid = rect
+        requestLayout()
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        val p = params ?: return
+        val top = dp(32f).toInt()
+        val bottom = (screenH - height - dp(44f).toInt()).coerceAtLeast(top)
+        var y = p.y.coerceIn(top, bottom)
+        avoid?.let {
+            val start = (it[1] * screenH).toInt()
+            val end = (it[3] * screenH).toInt()
+            y = preferredPanelY(top, bottom, height, y, start, end)
+        }
+        avoid = null
+        if (p.y != y) {
+            p.y = y
+            post { if (attached) runCatching { wm?.updateViewLayout(this, params) } }
         }
     }
 
@@ -385,7 +418,7 @@ class ResultPanelView(
                     if (moved) {
                         params?.let { p ->
                             p.x = (startPx + dx).toInt().coerceIn(0, (screenW - winW).coerceAtLeast(0))
-                            p.y = (startPy + dy).toInt().coerceIn(0, (screenH - dp(80f)).toInt().coerceAtLeast(0))
+                            p.y = (startPy + dy).toInt().coerceIn(0, (screenH - height - dp(44f)).toInt().coerceAtLeast(0))
                             runCatching { wm?.updateViewLayout(this@ResultPanelView, p) }
                         }
                     }
@@ -426,7 +459,7 @@ class ResultPanelView(
         setPadding(dp(6f).toInt(), dp(11f).toInt(), dp(6f).toInt(), dp(11f).toInt())
         background = GradientDrawable().apply {
             cornerRadius = dp(20f)
-            setColor(0xFF4F46E5.toInt())
+            setColor(0xFF5142DA.toInt())
         }
         setOnClickListener { onClick() }
     }

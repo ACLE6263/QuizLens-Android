@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.acle6263.quizlens"
         minSdk = 29
         targetSdk = 35
-        versionCode = 30
-        versionName = "1.7.0"
+        versionCode = 31
+        versionName = "2.0.0"
     }
 
     buildTypes {

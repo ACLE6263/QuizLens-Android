@@ -20,6 +20,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.acle6263.quizlens.ai.AnswerException
+import io.github.acle6263.quizlens.ai.AnswerResult
 import io.github.acle6263.quizlens.ai.DeepSeekProvider
 import io.github.acle6263.quizlens.ai.Prompt
 import io.github.acle6263.quizlens.capture.CaptureManager
@@ -102,6 +103,7 @@ class AiAnswerService : Service() {
         }
     }
     private var armed = false
+    private var lastResult: AnswerResult? = null
     private var lastAttemptRect: FloatArray? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -121,6 +123,7 @@ class AiAnswerService : Service() {
             ServiceState.projectionReady = false
             stopScan()
             job?.cancel()
+            clearAnswer()
             closeRegionSelect()
             closePanel()
             enterForeground(useProjectionType = false)
@@ -170,7 +173,10 @@ class AiAnswerService : Service() {
                 showBubble()
                 when (pendingAction) {
                     "select" -> openRegionSelect()
-                    "quick" -> quickRecognize()
+                    "quick" -> scope.launch {
+                        delay(450)
+                        if (capture.hasProjection && !armed && scanJob == null && regionSelect == null) quickRecognize()
+                    }
                     "scan" -> toggleFastScan()
                 }
                 pendingAction = null
@@ -247,6 +253,12 @@ class AiAnswerService : Service() {
             bubble = BubbleView(
                 this,
                 onTap = ::handleBubbleTap,
+                onDoubleTap = {
+                    lastResult?.let { result ->
+                        if (panel != null) closePanel()
+                        else ensurePanel().showResult(result, true)
+                    }
+                },
                 onLongPress = ::handleBubbleLongPress,
                 onMoved = { x, y -> Prefs.setBubblePos(this, x, y) }
             )
@@ -272,7 +284,8 @@ class AiAnswerService : Service() {
             return
         }
         if (job?.isActive == true) {
-            toast("正在处理上一题…")
+            job?.cancel()
+            clearAnswer()
             return
         }
         if (!capture.hasProjection) {
@@ -302,6 +315,7 @@ class AiAnswerService : Service() {
 
     private fun openRegionSelect(initialOverride: FloatArray? = null) {
         if (regionSelect != null) return
+        clearAnswer()
         val presets = PresetStore.list(this)
         val active = PresetStore.byId(this, Prefs.getLastPresetId(this))
         val initial = initialOverride
@@ -405,7 +419,7 @@ class AiAnswerService : Service() {
             toast("请先结束单题识别")
             return
         }
-        closePanel()
+        clearAnswer()
         armed = true
         bubble?.label = "扫"
         ServiceState.scanUi.value = ServiceState.ScanUi.Running("切到题目页后点「扫」开始，长按可取消", waiting = true)
@@ -475,7 +489,7 @@ class AiAnswerService : Service() {
                 ServiceState.scanUi.value = ServiceState.ScanUi.Done(results)
                 ensurePanel().showScan(results.mapIndexed { i, row ->
                     row.no.ifBlank { (i + 1).toString() } + "  ·  " + row.answer.ifBlank { "待核对" }
-                }.joinToString("     "))
+                }.chunked(2).joinToString("\n") { it.joinToString("           ") })
             }
         } catch (e: CancellationException) {
             throw e
@@ -538,37 +552,54 @@ class AiAnswerService : Service() {
 
     private fun recognize(rect: FloatArray) {
         if (job?.isActive == true || armed || scanJob != null) return
+        if (App.visibleActivities > 0) {
+            toast("请先切到题目页，再点悬浮球")
+            return
+        }
+        clearAnswer()
         lastAttemptRect = rect
-        val p = ensurePanel()
-        p.showLoading("正在截屏…")
+        bubble?.label = "…"
+        val compact = Prefs.compact(this) && !Prefs.getShowAnalysis(this)
+        val p = if (compact) null else ensurePanel()
+        p?.showLoading("正在截屏…")
         job = scope.launch {
             try {
                 val bmp = capture.captureCrop(rect[0], rect[1], rect[2], rect[3])
+                if (App.visibleActivities > 0) {
+                    bmp.recycle()
+                    clearAnswer()
+                    return@launch
+                }
                 val result = if (Prefs.getVisionMode(this@AiAnswerService)) {
-                    p.updateStep("AI 看图中…")
+                    p?.updateStep("AI 看图中…")
                     try { provider.answer("", bmp) } finally { bmp.recycle() }
                 } else {
-                    p.updateStep("识别文字中…")
+                    p?.updateStep("识别文字中…")
                     var text = ocr.recognize(bmp)
                     if (text.isBlank()) {
                         // 可能撞上取帧时序：自动再试一次
-                        p.updateStep("画面不清晰，再试一次…")
+                        p?.updateStep("画面不清晰，再试一次…")
                         val bmp2 = capture.captureCrop(rect[0], rect[1], rect[2], rect[3])
                         text = ocr.recognize(bmp2)
                     }
                     if (text.isBlank()) {
                         throw AnswerException("这块区域没认出文字：把框拉大一点包住完整题目，或换个更清晰的画面试试")
                     }
-                    p.updateStep("AI 思考中…")
+                    p?.updateStep("AI 思考中…")
                     provider.answer(text, null)
                 }
                 Prefs.setLastRect(this@AiAnswerService, rect)
-                p.showResult(result, Prefs.getShowAnalysis(this@AiAnswerService))
+                val short = fitsBubble(result.answer)
+                if (short) lastResult = result
+                bubble?.hasDetail = short
+                bubble?.label = if (short) result.answer else "题"
+                if (!short || !compact) ensurePanel().showResult(result, Prefs.getShowAnalysis(this@AiAnswerService))
             } catch (ce: CancellationException) {
-                closePanel()
+                clearAnswer()
                 throw ce
             } catch (e: Exception) {
-                p.showError(friendlyError(e))
+                bubble?.label = "!"
+                ensurePanel().showError(friendlyError(e))
             }
         }
     }
@@ -595,7 +626,7 @@ class AiAnswerService : Service() {
                         if (scanJob != null) stopScan()
                         else {
                             job?.cancel()
-                            closePanel()
+                            clearAnswer()
                         }
                     }
                 },
@@ -620,7 +651,15 @@ class AiAnswerService : Service() {
         }
         val (sw, sh) = realScreenSize()
         p.attach(wm, sw, sh)
+        if (scanJob == null && !armed) p.avoidRegion(lastAttemptRect)
         return p
+    }
+
+    private fun clearAnswer() {
+        lastResult = null
+        bubble?.hasDetail = false
+        bubble?.label = "题"
+        closePanel()
     }
 
     private fun closePanel() {

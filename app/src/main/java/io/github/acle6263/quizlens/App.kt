@@ -7,6 +7,7 @@ import android.app.NotificationManager
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(io.github.acle6263.quizlens.data.Prefs.theme(this))
         // 清除旧版私有调试日志中的请求和答案片段。
         runCatching { deleteFile("debug_net.log") }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
