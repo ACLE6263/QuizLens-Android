@@ -1,0 +1,46 @@
+# Local IDE and build output
+.gradle/
+.kotlin/
+.idea/
+*.iml
+local.properties
+local.*.properties
+**/build/
+dist/
+out/
+captures/
+.externalNativeBuild/
+.cxx/
+.DS_Store
+Thumbs.db
+
+# Signing material and credentials
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.pfx
+keystore.properties
+signing.properties
+secrets.properties
+secrets.*
+secret.*
+.env
+.env.*
+google-services.json
+service-account*.json
+credentials*.json
+
+# Packages, app data and debug exports
+*.apk
+*.apks
+*.aab
+*.zip
+*.log
+*.hprof
+*.db
+*.sqlite*
+shared_prefs/
+backups/
+screenshots/
